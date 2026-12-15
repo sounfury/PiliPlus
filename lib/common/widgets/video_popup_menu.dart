@@ -1,7 +1,9 @@
 import 'package:PiliPlus/common/widgets/icon/custom_icons.dart';
+import 'package:PiliPlus/http/openbiliclaw.dart';
 import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
+import 'package:PiliPlus/models/model_rec_video_item.dart';
 import 'package:PiliPlus/models/model_video.dart';
 import 'package:PiliPlus/models_new/space/space_archive/item.dart';
 import 'package:PiliPlus/pages/mine/controller.dart';
@@ -49,6 +51,16 @@ class VideoPopupMenu extends StatelessWidget {
       position: PopupMenuPosition.under,
       itemBuilder: (context) =>
           [
+                if (videoItem case final OpenBiliClawVideoItemModel item)
+                  _VideoCustomAction(
+                    'AI 推荐理由',
+                    const Icon(CustomIcons.ai_circle, size: 16),
+                    () => _showOpenBiliClawReasonDialog(
+                      context,
+                      item,
+                      onRemove,
+                    ),
+                  ),
                 if (videoItem.bvid?.isNotEmpty == true) ...[
                   _VideoCustomAction(
                     videoItem.bvid!,
@@ -100,6 +112,14 @@ class VideoPopupMenu extends StatelessWidget {
                     '不感兴趣',
                     const Icon(MdiIcons.thumbDownOutline, size: 16),
                     () {
+                      if (videoItem case final OpenBiliClawVideoItemModel item) {
+                        _submitOpenBiliClawFeedback(
+                          item: item,
+                          feedbackType: 'dislike',
+                          onRemove: onRemove,
+                        );
+                        return;
+                      }
                       final rcmd = Accounts.get(.recommend);
                       if (rcmd.accessKey == null || rcmd.accessKey == "") {
                         SmartDialog.showToast(
@@ -336,5 +356,79 @@ class VideoPopupMenu extends StatelessWidget {
               )
               .toList(),
     );
+  }
+}
+
+void _showOpenBiliClawReasonDialog(
+  BuildContext context,
+  OpenBiliClawVideoItemModel item,
+  VoidCallback? onRemove,
+) {
+  showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(
+        item.topicLabel.isNotEmpty ? 'AI 推荐 · ${item.topicLabel}' : 'AI 推荐理由',
+      ),
+      content: SingleChildScrollView(
+        child: SelectionArea(
+          child: Text(
+            item.expression.isNotEmpty ? item.expression : '暂无推荐理由说明',
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Get.back();
+            _submitOpenBiliClawFeedback(
+              item: item,
+              feedbackType: 'dislike',
+              onRemove: onRemove,
+            );
+          },
+          child: const Text('不感兴趣'),
+        ),
+        TextButton(
+          onPressed: () {
+            Get.back();
+            _submitOpenBiliClawFeedback(
+              item: item,
+              feedbackType: 'like',
+            );
+          },
+          child: const Text('喜欢'),
+        ),
+        TextButton(
+          onPressed: Get.back,
+          child: const Text('关闭'),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<void> _submitOpenBiliClawFeedback({
+  required OpenBiliClawVideoItemModel item,
+  required String feedbackType,
+  VoidCallback? onRemove,
+}) async {
+  SmartDialog.showLoading(msg: '正在提交');
+  final res = await OpenBiliClawHttp.submitFeedback(
+    item: item,
+    feedbackType: feedbackType,
+  );
+  SmartDialog.dismiss();
+  if (res.isSuccess) {
+    SmartDialog.showToast(
+      feedbackType == 'dislike'
+          ? '已反馈给 OpenBiliClaw：不感兴趣'
+          : '已反馈给 OpenBiliClaw：喜欢',
+    );
+    if (feedbackType == 'dislike') {
+      onRemove?.call();
+    }
+  } else {
+    res.toast();
   }
 }

@@ -8,10 +8,12 @@ import 'package:PiliPlus/models/common/enum_with_label.dart';
 ///   客户端首页实际发送的参数组合（`plat=1`、`feed_version=V1`、
 ///   `fresh_type` 操作类型、`x_num`/`y_num` 网格尺寸、`ps=30`），
 ///   不涉及私有接口或设备指纹。
+/// - [openBiliClaw]：自托管 OpenBiliClaw AI 推荐服务（`/api/recommendations`）。
 enum RcmdSource implements EnumWithLabel {
   app('App 端'),
   web('Web 端'),
   desktop('桌面端 / PC'),
+  openBiliClaw('OpenBiliClaw'),
   ;
 
   @override

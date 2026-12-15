@@ -1,3 +1,5 @@
+import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/openbiliclaw.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/pages/rcmd/controller.dart';
@@ -18,6 +20,13 @@ List<SettingsModel> get recommendSettings => [
     getSubtitle: () => Pref.rcmdSource.label,
     leading: const Icon(Icons.swap_horiz_outlined),
     onTap: _showRcmdSourceDialog,
+  ),
+  NormalModel(
+    title: 'OpenBiliClaw 服务配置',
+    getSubtitle: () =>
+        Pref.openBiliClawUrl.isEmpty ? '未配置' : Pref.openBiliClawUrl,
+    leading: const Icon(Icons.tips_and_updates_outlined),
+    onTap: _showOpenBiliClawConfigDialog,
   ),
   SwitchModel(
     title: '保留首页推荐刷新',
@@ -127,12 +136,145 @@ Future<void> _showRcmdSourceDialog(
             '首页实际发送的参数组合请求，不涉及私有接口与设备指纹',
           );
         }
+        if (type == .openBiliClaw) {
+          return const Text(
+            '连接自托管 OpenBiliClaw 服务，使用本地 AI 画像推荐流并支持推荐理由与反馈回传',
+          );
+        }
         return null;
       },
     ),
   );
   if (res != null) {
+    if (res == RcmdSource.openBiliClaw &&
+        Pref.openBiliClawUrl.isEmpty &&
+        context.mounted) {
+      await _showOpenBiliClawConfigDialog(context, setState);
+      if (Pref.openBiliClawUrl.isEmpty) {
+        return;
+      }
+    }
     _switchRcmdSource(res, setState);
+  }
+}
+
+Future<void> _showOpenBiliClawConfigDialog(
+  BuildContext context,
+  VoidCallback setState,
+) async {
+  final urlController = TextEditingController(text: Pref.openBiliClawUrl);
+  final passwordController = TextEditingController(
+    text: Pref.openBiliClawPassword,
+  );
+  final obscurePassword = ValueNotifier<bool>(true);
+
+  try {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('OpenBiliClaw 服务配置'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 12,
+          children: [
+            TextField(
+              controller: urlController,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: '服务地址',
+                hintText: 'https://biliclaw.example.com',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: obscurePassword,
+              builder: (_, obscure, _) => TextField(
+                controller: passwordController,
+                obscureText: obscure,
+                decoration: InputDecoration(
+                  labelText: '访问密码（未开启认证可留空）',
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    onPressed: () => obscurePassword.value = !obscure,
+                    icon: Icon(
+                      obscure ? Icons.visibility : Icons.visibility_off,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final rawUrl = urlController.text.trim();
+              final password = passwordController.text;
+              SmartDialog.showLoading(msg: '正在测试连接');
+              final res = await OpenBiliClawHttp.testConnection(
+                rawUrl: rawUrl,
+                password: password,
+              );
+              SmartDialog.dismiss();
+              switch (res) {
+                case Success(:final response):
+                  SmartDialog.showToast(response);
+                case Error(:final errMsg):
+                  SmartDialog.showToast(errMsg ?? '连接失败');
+                case Loading():
+                  break;
+              }
+            },
+            child: const Text('测试连接'),
+          ),
+          TextButton(
+            onPressed: Get.back,
+            child: Text(
+              '取消',
+              style: TextStyle(color: ColorScheme.of(dialogContext).outline),
+            ),
+          ),
+          TextButton(
+            onPressed: () async {
+              final rawUrl = urlController.text.trim();
+              final normalized = rawUrl.isEmpty
+                  ? ''
+                  : OpenBiliClawHttp.normalizeBaseUrl(rawUrl);
+              if (rawUrl.isNotEmpty && normalized.isEmpty) {
+                SmartDialog.showToast('服务地址格式无效');
+                return;
+              }
+              await GStorage.setting.put(
+                SettingBoxKey.openBiliClawUrl,
+                normalized,
+              );
+              await GStorage.setting.put(
+                SettingBoxKey.openBiliClawPassword,
+                passwordController.text,
+              );
+              OpenBiliClawHttp.resetSession();
+              setState();
+              Get.back();
+              if (Pref.rcmdSource == RcmdSource.openBiliClaw) {
+                try {
+                  Get.find<RcmdController>()
+                    ..lastRefreshAt = null
+                    ..onReload();
+                } catch (e) {
+                  if (kDebugMode) debugPrint('$e');
+                }
+              }
+              SmartDialog.showToast('已保存 OpenBiliClaw 配置');
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  } finally {
+    urlController.dispose();
+    passwordController.dispose();
+    obscurePassword.dispose();
   }
 }
 

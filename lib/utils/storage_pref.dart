@@ -303,6 +303,12 @@ abstract final class Pref {
     return appRcmd ? RcmdSource.app : RcmdSource.web;
   }
 
+  static String get openBiliClawUrl =>
+      _setting.get(SettingBoxKey.openBiliClawUrl, defaultValue: '');
+
+  static String get openBiliClawPassword =>
+      _setting.get(SettingBoxKey.openBiliClawPassword, defaultValue: '');
+
   static String get systemProxyHost =>
       _setting.get(SettingBoxKey.systemProxyHost, defaultValue: '');
 
