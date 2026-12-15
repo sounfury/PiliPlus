@@ -14,6 +14,8 @@ jobs:
   build-macos-app:
     name: Release IOS
     runs-on: macos-26
+    permissions:
+      contents: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -34,26 +36,148 @@ jobs:
         shell: pwsh
         run: lib/scripts/patch.ps1 iOS
 
+      - name: Configure Claw branding (coexist with upstream)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("ios/Runner.xcodeproj/project.pbxproj")
+          text = p.read_text(encoding="utf-8")
+          old = "PRODUCT_BUNDLE_IDENTIFIER = com.example.piliplus;"
+          new = "PRODUCT_BUNDLE_IDENTIFIER = com.sounfury.piliplus.claw;"
+          count = text.count(old)
+          assert count == 3, f"Expected 3 bundle ID entries, found {count}"
+          p.write_text(text.replace(old, new), encoding="utf-8")
+          PY
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName PiliPlus Claw" ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName PiliPlus Claw" ios/Runner/Info.plist
+
       - name: Build iOS
         run: |
           flutter build ios --release --no-codesign --dart-define-from-file=pili_release.json --no-pub
           ln -sf ./build/ios/iphoneos Payload
+          # Verify bundled identifier and display name
+          BUILT_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/Runner.app/Info.plist)
+          BUILT_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" Payload/Runner.app/Info.plist)
+          echo "Built app: $BUILT_NAME ($BUILT_ID)"
+          test "$BUILT_ID" = "com.sounfury.piliplus.claw"
           # make AltSign happy...
           find Payload/Runner.app/Frameworks -type d -name "*.framework" -exec codesign --force --sign - --preserve-metadata=identifier,entitlements {} \;
-          zip -r9 PiliPlus_ios_${{env.version}}.ipa Payload/Runner.app
+          VER_NAME="${version%%+*}"
+          VER_CODE="${version##*+}"
+          IPA_FILE="PiliPlusClaw_ios_${VER_NAME}_${VER_CODE}.ipa"
+          RELEASE_TAG="${{ github.event.inputs.tag }}"
+          if [ -z "$RELEASE_TAG" ]; then
+            RELEASE_TAG="claw-v${VER_NAME}-${VER_CODE}"
+          fi
+          zip -r9 "$IPA_FILE" Payload/Runner.app
+          {
+            echo "VERSION_NAME=$VER_NAME"
+            echo "VERSION_CODE=$VER_CODE"
+            echo "IPA_FILE=$IPA_FILE"
+            echo "RELEASE_TAG=$RELEASE_TAG"
+          } >> "$GITHUB_ENV"
+
+      - name: Generate AltStore source JSON
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, urllib.request
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          ver_name = os.environ["VERSION_NAME"]
+          ver_code = os.environ["VERSION_CODE"]
+          ipa_file = os.environ["IPA_FILE"]
+          release_tag = os.environ["RELEASE_TAG"]
+          ipa_size = Path(ipa_file).stat().st_size
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          download_url = f"https://github.com/{repo}/releases/download/{release_tag}/{ipa_file}"
+
+          new_entry = {
+              "version": ver_name,
+              "buildVersion": ver_code,
+              "date": now_iso,
+              "subtitle": "新增自托管 OpenBiliClaw AI 推荐源，支持推荐理由查看与反馈回传。",
+              "localizedDescription": "基于 PiliPlus 构建，新增自托管 OpenBiliClaw AI 推荐源支持，支持独立 Bundle ID 与原生 PiliPlus 共存。",
+              "downloadURL": download_url,
+              "size": ipa_size,
+              "minOSVersion": "14.0",
+          }
+
+          prev_versions = []
+          prev_url = f"https://github.com/{repo}/releases/latest/download/altstore-source.json"
+          try:
+              with urllib.request.urlopen(prev_url, timeout=15) as resp:
+                  prev_doc = json.load(resp)
+              apps = prev_doc.get("apps") or []
+              if apps and isinstance(apps[0].get("versions"), list):
+                  for v in apps[0]["versions"]:
+                      if (str(v.get("version")), str(v.get("buildVersion"))) != (ver_name, ver_code):
+                          prev_versions.append(v)
+          except Exception as exc:
+              print(f"No previous altstore-source.json to merge: {exc}")
+
+          versions = [new_entry] + prev_versions[:9]
+          icon_url = f"https://raw.githubusercontent.com/{repo}/main/assets/images/logo/logo.png"
+          source = {
+              "name": "PiliPlus Claw",
+              "identifier": "com.sounfury.piliplus.claw.source",
+              "subtitle": "PiliPlus · 接入 OpenBiliClaw AI 推荐源",
+              "website": f"https://github.com/{repo}/tree/feat/openbiliclaw-rcmd",
+              "iconURL": icon_url,
+              "tintColor": "#5cb67b",
+              "apps": [
+                  {
+                      "name": "PiliPlus Claw",
+                      "bundleIdentifier": "com.sounfury.piliplus.claw",
+                      "developerName": "sounfury (fork of bggRGjQaUbCoE)",
+                      "subtitle": "PiliPlus · 接入 OpenBiliClaw AI 推荐源",
+                      "localizedDescription": "基于 PiliPlus 构建，新增自托管 OpenBiliClaw AI 推荐源支持（独立 Bundle ID：com.sounfury.piliplus.claw，可与原生 PiliPlus 共存安装）。",
+                      "iconURL": icon_url,
+                      "tintColor": "#5cb67b",
+                      "category": "entertainment",
+                      "screenshots": {
+                          "iphone": [
+                              f"https://raw.githubusercontent.com/{repo}/main/assets/screenshots/510shots_so.png",
+                              f"https://raw.githubusercontent.com/{repo}/main/assets/screenshots/174shots_so.png",
+                              f"https://raw.githubusercontent.com/{repo}/main/assets/screenshots/850shots_so.png",
+                              f"https://raw.githubusercontent.com/{repo}/main/assets/screenshots/main_screen.png",
+                          ]
+                      },
+                      "versions": versions,
+                      "appPermissions": {
+                          "entitlements": [],
+                          "privacy": {},
+                      },
+                  }
+              ],
+              "news": [],
+          }
+          Path("altstore-source.json").write_text(
+              json.dumps(source, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          print(f"Generated altstore-source.json for {ver_name} ({ver_code}), size={ipa_size}")
+          PY
 
       - name: Release
-        if: ${{ github.event.inputs.tag != '' }}
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.event.inputs.tag }}
-          name: ${{ github.event.inputs.tag }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: PiliPlus Claw ${{ env.VERSION_NAME }} (${{ env.VERSION_CODE }})
+          make_latest: true
+          body: |
+            基于 PiliPlus 构建，接入自托管 OpenBiliClaw AI 推荐源。
+
+            - Bundle ID: `com.sounfury.piliplus.claw`（可与原生 PiliPlus 共存）
+            - 显示名称: `PiliPlus Claw`
+            - 版本: `${{ env.VERSION_NAME }} (${{ env.VERSION_CODE }})`
           files: |
-            PiliPlus_ios_*.ipa
+            ${{ env.IPA_FILE }}
+            altstore-source.json
 
       - name: Upload ios release
         uses: actions/upload-artifact@v7
         with:
           archive: false
-          name: iOS-release
-          path: PiliPlus_ios_*.ipa
+          name: iOS-claw-release
+          path: ${{ env.IPA_FILE }}
