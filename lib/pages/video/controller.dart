@@ -35,6 +35,7 @@ import 'package:PiliPlus/models_new/video/video_pbp/data.dart';
 import 'package:PiliPlus/models_new/video/video_play_info/subtitle.dart';
 import 'package:PiliPlus/models_new/video/video_stein_edgeinfo/data.dart';
 import 'package:PiliPlus/pages/audio/view.dart';
+import 'package:PiliPlus/pages/common/common_intro_controller.dart';
 import 'package:PiliPlus/pages/common/publish/publish_route.dart';
 import 'package:PiliPlus/pages/search/widgets/search_text.dart';
 import 'package:PiliPlus/pages/sponsor_block/block_mixin.dart';
@@ -100,6 +101,17 @@ class VideoDetailController extends GetxController
   late final localIntroCtr = Get.find<LocalIntroController>(tag: heroTag);
   late final ugcIntroCtr = Get.find<UgcIntroController>(tag: heroTag);
   late final pgcIntroCtr = Get.find<PgcIntroController>(tag: heroTag);
+
+  CommonIntroController? get activeIntroCtr {
+    if (isFileSource) {
+      return null;
+    }
+    try {
+      return isUgc ? ugcIntroCtr : pgcIntroCtr;
+    } catch (_) {
+      return null;
+    }
+  }
 
   // 页面来源 稍后再看 收藏夹
   late bool isPlayAll;
@@ -643,6 +655,10 @@ class VideoDetailController extends GetxController
             onSuccess: (danmakuModel) {
               savedDanmaku = null;
               plPlayerController.danmakuController?.addDanmaku(danmakuModel);
+              activeIntroCtr?.reportOpenBiliClawComment(
+                danmakuModel.text,
+                kind: 'danmaku',
+              );
             },
             dmConfig: dmConfig,
             onSaveDmConfig: (dmConfig) => this.dmConfig = dmConfig,

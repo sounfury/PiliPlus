@@ -1,9 +1,12 @@
+import 'dart:async' show unawaited;
+
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/model_rec_video_item.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/recommend_filter.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 
 /// 自托管 OpenBiliClaw 推荐服务客户端。
 ///
@@ -21,6 +24,15 @@ abstract final class OpenBiliClawHttp {
   static final Map<String, String> _cookies = <String, String>{};
   static String _cookieBaseUrl = '';
   static int _requestCounter = 0;
+
+  static const int _commentTextMaxChars = 200;
+  static final RegExp _controlCharsRe = RegExp(
+    r'[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]',
+  );
+
+  /// 当前是否已配置可用的 OpenBiliClaw 服务地址。
+  static bool get isConfigured =>
+      normalizeBaseUrl(Pref.openBiliClawUrl).isNotEmpty;
 
   /// 清空内存中的会话 Cookie（在修改服务地址或密码后调用）。
   static void resetSession() {
@@ -374,5 +386,161 @@ abstract final class OpenBiliClawHttp {
     }
     final detail = res.data is Map ? res.data['detail']?.toString() : null;
     return Error(detail ?? '反馈提交失败（HTTP ${res.statusCode}）');
+  }
+
+  /// 构造规范的 B 站视频 URL，确保 OpenBiliClaw 去重键与撤销匹配一致。
+  static String buildVideoUrl({String? bvid, int? epId}) {
+    final cleanBvid = (bvid ?? '').trim();
+    if (cleanBvid.isNotEmpty) {
+      return 'https://www.bilibili.com/video/$cleanBvid';
+    }
+    if (epId != null && epId > 0) {
+      return 'https://www.bilibili.com/bangumi/play/ep$epId';
+    }
+    return '';
+  }
+
+  /// 清理评论/弹幕正文中的控制字符并截断至 OpenBiliClaw 上限（200 字）。
+  static String sanitizeCommentText(String raw) {
+    final cleaned = raw.replaceAll(_controlCharsRe, ' ').trim();
+    if (cleaned.length <= _commentTextMaxChars) {
+      return cleaned;
+    }
+    return cleaned.substring(0, _commentTextMaxChars);
+  }
+
+  /// 构造符合 OpenBiliClaw `POST /api/events` 协议的单条行为事件。
+  static Map<String, dynamic>? buildBehaviorEvent({
+    required String type,
+    String? bvid,
+    int? epId,
+    String? url,
+    String? title,
+    String? author,
+    int? timestampMs,
+    Map<String, dynamic>? extraMetadata,
+  }) {
+    final cleanType = type.trim();
+    if (cleanType.isEmpty) {
+      return null;
+    }
+    final cleanBvid = (bvid ?? '').trim();
+    final canonicalUrl = (url ?? '').trim().isNotEmpty
+        ? url!.trim()
+        : buildVideoUrl(bvid: cleanBvid, epId: epId);
+    if (canonicalUrl.isEmpty) {
+      return null;
+    }
+    final cleanTitle = (title ?? '').trim();
+    final cleanAuthor = (author ?? '').trim();
+    final ts = timestampMs ?? DateTime.now().millisecondsSinceEpoch;
+    final metadata = <String, dynamic>{
+      'source': 'piliplus',
+      if (cleanBvid.isNotEmpty) 'bvid': cleanBvid,
+      if (epId != null && epId > 0) 'ep_id': epId,
+      if (cleanAuthor.isNotEmpty) ...<String, dynamic>{
+        'author': cleanAuthor,
+        'up_name': cleanAuthor,
+      },
+      if (extraMetadata != null) ...extraMetadata,
+    };
+    if (metadata['comment_text'] is String) {
+      final sanitized = sanitizeCommentText(metadata['comment_text'] as String);
+      if (sanitized.isEmpty) {
+        metadata.remove('comment_text');
+      } else {
+        metadata['comment_text'] = sanitized;
+      }
+    }
+    return <String, dynamic>{
+      'type': cleanType,
+      'url': canonicalUrl,
+      'title': cleanTitle,
+      'timestamp': ts,
+      'source_platform': 'bilibili',
+      'context': <String, dynamic>{},
+      'metadata': metadata,
+      'event_id': _nextRequestId('piliplus-$cleanType'),
+    };
+  }
+
+  /// 构造撤销事件（如取消点赞、取消收藏），用于折减 OpenBiliClaw 中早前的正向信号。
+  static Map<String, dynamic>? buildRetractionEvent({
+    required String retractedAction,
+    String? bvid,
+    int? epId,
+    String? url,
+    String? title,
+    String? author,
+    int? timestampMs,
+  }) {
+    final cleanAction = retractedAction.trim().toLowerCase();
+    if (cleanAction.isEmpty) {
+      return null;
+    }
+    return buildBehaviorEvent(
+      type: 'feedback',
+      bvid: bvid,
+      epId: epId,
+      url: url,
+      title: title,
+      author: author,
+      timestampMs: timestampMs,
+      extraMetadata: <String, dynamic>{
+        'feedback_type': 'retraction',
+        'retracted_action': cleanAction,
+        'signal_strength': 0.2,
+      },
+    );
+  }
+
+  /// 将一批用户互动行为静默上报至 OpenBiliClaw `POST /api/events`。
+  ///
+  /// 未配置服务地址或网络不可用时静默跳过，不影响 PiliPlus 原交互。
+  static Future<bool> reportEvents(List<Map<String, dynamic>> events) async {
+    if (events.isEmpty) {
+      return false;
+    }
+    final baseUrl = normalizeBaseUrl(Pref.openBiliClawUrl);
+    if (baseUrl.isEmpty) {
+      return false;
+    }
+    try {
+      final result = await _sendRequest(
+        baseUrl: baseUrl,
+        password: Pref.openBiliClawPassword,
+        method: 'POST',
+        path: '/api/events',
+        data: <String, dynamic>{'events': events},
+      );
+      if (result.error != null) {
+        if (kDebugMode) {
+          debugPrint('OpenBiliClaw reportEvents error: ${result.error}');
+        }
+        return false;
+      }
+      final status = result.response?.statusCode ?? 0;
+      return status == 200;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('OpenBiliClaw reportEvents exception: $e');
+      }
+      return false;
+    }
+  }
+
+  /// 异步触发一批行为上报（fire-and-forget）。
+  static void reportEventsAsync(List<Map<String, dynamic>?> events) {
+    if (!isConfigured) {
+      return;
+    }
+    final valid = <Map<String, dynamic>>[
+      for (final e in events)
+        if (e != null) e,
+    ];
+    if (valid.isEmpty) {
+      return;
+    }
+    unawaited(reportEvents(valid));
   }
 }

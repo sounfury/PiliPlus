@@ -5,6 +5,7 @@ import 'package:PiliPlus/common/widgets/dialog/simple_dialog_option.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/fav.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/openbiliclaw.dart';
 import 'package:PiliPlus/http/pgc.dart';
 import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/http/video.dart';
@@ -62,6 +63,25 @@ class PgcIntroController extends CommonIntroController {
 
   @override
   StatDetail? getStat() => pgcItem.stat;
+
+  @override
+  int? get openBiliClawEpId => epId;
+
+  @override
+  String get openBiliClawTitle {
+    final seriesTitle = (pgcItem.title ?? '').trim();
+    final epTitle = (videoDetail.value.title ?? '').trim();
+    if (seriesTitle.isEmpty) return epTitle;
+    if (epTitle.isEmpty || epTitle == seriesTitle) return seriesTitle;
+    return '$seriesTitle $epTitle';
+  }
+
+  @override
+  String get openBiliClawAuthor => '';
+
+  @override
+  String get openBiliClawUrl =>
+      OpenBiliClawHttp.buildVideoUrl(bvid: bvid, epId: epId);
 
   late final RxBool isFollowed = false.obs;
   late final RxInt followStatus = (-1).obs;
@@ -140,6 +160,11 @@ class PgcIntroController extends CommonIntroController {
       SmartDialog.showToast(newVal ? response : '取消赞');
       pgcItem.stat?.like += newVal ? 1 : -1;
       hasLike.value = newVal;
+      if (newVal) {
+        reportOpenBiliClawAction('like');
+      } else {
+        reportOpenBiliClawRetraction('like');
+      }
     } else {
       result.toast();
     }
@@ -164,6 +189,12 @@ class PgcIntroController extends CommonIntroController {
             onPressed: () {
               Get.back();
               Utils.copyText(videoUrl);
+              reportOpenBiliClawAction(
+                'share',
+                extraMetadata: const <String, dynamic>{
+                  'share_channel': 'copy_link',
+                },
+              );
             },
           ),
           DialogOption(
@@ -183,6 +214,12 @@ class PgcIntroController extends CommonIntroController {
                   '${pgcItem.title} ${item.showTitle}'
                   ' - $videoUrl',
                 );
+                reportOpenBiliClawAction(
+                  'share',
+                  extraMetadata: const <String, dynamic>{
+                    'share_channel': 'system_share',
+                  },
+                );
               },
             ),
           if (isLogin)
@@ -190,6 +227,12 @@ class PgcIntroController extends CommonIntroController {
               child: const Text('分享至动态', style: TextStyle(fontSize: 14)),
               onPressed: () {
                 Get.back();
+                reportOpenBiliClawAction(
+                  'share',
+                  extraMetadata: const <String, dynamic>{
+                    'share_channel': 'repost',
+                  },
+                );
                 final item = findEpisode(cid.value);
                 showModalBottomSheet(
                   context: context,
@@ -248,6 +291,12 @@ class PgcIntroController extends CommonIntroController {
                       "source": 16,
                       "thumb": item.cover,
                       "source_desc": BiliUtils.pgcType2Label(pgcItem.type),
+                    },
+                  );
+                  reportOpenBiliClawAction(
+                    'share',
+                    extraMetadata: const <String, dynamic>{
+                      'share_channel': 'pm',
                     },
                   );
                 } catch (e) {
@@ -430,19 +479,31 @@ class PgcIntroController extends CommonIntroController {
     final result = await VideoHttp.pgcTriple(epId: epId, seasonId: seasonId);
     if (result case Success(:final response)) {
       late final stat = pgcItem.stat;
-      if (response.like == 1 && !hasLike.value) {
+      final likedNow = response.like == 1 && !hasLike.value;
+      if (likedNow) {
         stat?.like++;
         hasLike.value = true;
       }
-      if (response.coin == 1 && !hasCoin) {
+      final coinedNow = response.coin == 1 && !hasCoin;
+      if (coinedNow) {
         stat?.coin += 2;
         coinNum.value = 2;
         GlobalData().afterCoin(2);
       }
-      if (response.favorite == 1 && !hasFav.value) {
+      final favedNow = response.favorite == 1 && !hasFav.value;
+      if (favedNow) {
         stat?.favorite++;
         hasFav.value = true;
       }
+      reportOpenBiliClawEvents([
+        if (likedNow) buildOpenBiliClawEvent('like'),
+        if (coinedNow)
+          buildOpenBiliClawEvent(
+            'coin',
+            extraMetadata: const <String, dynamic>{'coin_count': 2},
+          ),
+        if (favedNow) buildOpenBiliClawEvent('favorite'),
+      ]);
       if (!hasCoin) {
         SmartDialog.showToast('投币失败');
       } else {

@@ -36,6 +36,9 @@ jobs:
         shell: pwsh
         run: lib/scripts/patch.ps1 iOS
 
+      - name: Run OpenBiliClaw unit tests
+        run: flutter test test/http/openbiliclaw_test.dart
+
       - name: Configure Claw branding (coexist with upstream)
         run: |
           python3 - <<'PY'
@@ -97,7 +100,7 @@ jobs:
               "buildVersion": ver_code,
               "date": now_iso,
               "subtitle": "新增自托管 OpenBiliClaw AI 推荐源，支持推荐理由查看与反馈回传。",
-              "localizedDescription": "基于 PiliPlus 构建，新增自托管 OpenBiliClaw AI 推荐源支持，支持独立 Bundle ID 与原生 PiliPlus 共存。",
+              "localizedDescription": "基于 PiliPlus 构建，新增自托管 OpenBiliClaw AI 推荐源与播放页互动事件实时同步（点赞/投币/三连/收藏/点踩/分享/评论/弹幕），支持独立 Bundle ID 与原生 PiliPlus 共存。",
               "downloadURL": download_url,
               "size": ipa_size,
               "minOSVersion": "14.0",

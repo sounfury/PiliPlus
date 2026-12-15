@@ -252,20 +252,32 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
     final result = await VideoHttp.ugcTriple(bvid: bvid);
     if (result case Success(:final response)) {
       late final stat = videoDetail.value.stat;
-      if (response.like == true && !hasLike.value) {
+      final likedNow = response.like == true && !hasLike.value;
+      if (likedNow) {
         stat?.like++;
         hasLike.value = true;
       }
-      if (response.coin == true && !hasCoin) {
+      final coinedNow = response.coin == true && !hasCoin;
+      if (coinedNow) {
         stat?.coin += 2;
         coinNum.value = 2;
         GlobalData().afterCoin(2);
       }
-      if (response.fav == true && !hasFav.value) {
+      final favedNow = response.fav == true && !hasFav.value;
+      if (favedNow) {
         stat?.favorite++;
         hasFav.value = true;
       }
       hasDislike.value = false;
+      reportOpenBiliClawEvents([
+        if (likedNow) buildOpenBiliClawEvent('like'),
+        if (coinedNow)
+          buildOpenBiliClawEvent(
+            'coin',
+            extraMetadata: const <String, dynamic>{'coin_count': 2},
+          ),
+        if (favedNow) buildOpenBiliClawEvent('favorite'),
+      ]);
       if (!hasCoin) {
         SmartDialog.showToast('投币失败');
       } else {
@@ -294,6 +306,9 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
       hasLike.value = newVal;
       if (newVal) {
         hasDislike.value = false;
+        reportOpenBiliClawAction('like');
+      } else {
+        reportOpenBiliClawRetraction('like');
       }
     } else {
       result.toast();
@@ -313,10 +328,15 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
       if (!hasDislike.value) {
         SmartDialog.showToast('点踩成功');
         hasDislike.value = true;
-        if (hasLike.value) {
+        final wasLiked = hasLike.value;
+        if (wasLiked) {
           videoDetail.value.stat?.like--;
           hasLike.value = false;
         }
+        reportOpenBiliClawEvents([
+          if (wasLiked) buildOpenBiliClawRetraction('like'),
+          buildOpenBiliClawEvent('dislike'),
+        ]);
       } else {
         SmartDialog.showToast('取消踩');
         hasDislike.value = false;
@@ -360,6 +380,12 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
             onTap: () {
               Get.back();
               Utils.copyText(videoUrl);
+              reportOpenBiliClawAction(
+                'share',
+                extraMetadata: const <String, dynamic>{
+                  'share_channel': 'copy_link',
+                },
+              );
             },
             trailing: playedTimePos.isNotEmpty
                 ? iconButton(
@@ -368,6 +394,12 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
                     onPressed: () {
                       Get.back();
                       Utils.copyText('$videoUrl$playedTimePos');
+                      reportOpenBiliClawAction(
+                        'share',
+                        extraMetadata: const <String, dynamic>{
+                          'share_channel': 'copy_link_timestamp',
+                        },
+                      );
                     },
                   )
                 : null,
@@ -397,6 +429,12 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
                   'UP主: ${videoDetail.owner!.name!}'
                   ' - $videoUrl',
                 );
+                reportOpenBiliClawAction(
+                  'share',
+                  extraMetadata: const <String, dynamic>{
+                    'share_channel': 'system_share',
+                  },
+                );
               },
             ),
           if (isLogin)
@@ -408,6 +446,12 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
               ),
               onTap: () {
                 Get.back();
+                reportOpenBiliClawAction(
+                  'share',
+                  extraMetadata: const <String, dynamic>{
+                    'share_channel': 'repost',
+                  },
+                );
                 showModalBottomSheet(
                   context: context,
                   isScrollControlled: true,
@@ -447,6 +491,12 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
                       "thumb": videoDetail.pic!,
                       "author": videoDetail.owner!.name!,
                       "author_id": videoDetail.owner!.mid!.toString(),
+                    },
+                  );
+                  reportOpenBiliClawAction(
+                    'share',
+                    extraMetadata: const <String, dynamic>{
+                      'share_channel': 'pm',
                     },
                   );
                 } catch (e) {

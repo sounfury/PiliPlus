@@ -314,10 +314,13 @@ abstract class ReplyController<R> extends CommonListController<R, ReplyInfo> {
               if (enableCommAntifraud) {
                 onCheckReply(replyInfo, isManual: false);
               }
+              onReplyPublished(replyInfo);
             }
           },
         );
   }
+
+  void onReplyPublished(ReplyInfo replyInfo) {}
 
   void onRemove(int index, ReplyInfo item, int? subIndex) {
     if (subIndex == null) {

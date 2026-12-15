@@ -51,6 +51,14 @@ class VideoReplyController extends ReplyController<MainListReply>
   dynamic get sourceId => IdUtils.av2bv(videoCtr.aid);
 
   @override
+  void onReplyPublished(ReplyInfo replyInfo) {
+    videoCtr.activeIntroCtr?.reportOpenBiliClawComment(
+      replyInfo.content.message,
+      kind: 'comment',
+    );
+  }
+
+  @override
   void onAnimRootReply(ReplyInfo rootReply) {
     if (args[secondRpIdKey] case final int secondRpId) {
       clearTargetRootRpId();

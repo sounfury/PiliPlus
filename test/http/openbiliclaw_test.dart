@@ -101,4 +101,88 @@ void main() {
       );
     });
   });
+
+  group('OpenBiliClawHttp behavior event builders', () {
+    test('buildVideoUrl prefers canonical bvid URL and falls back to epId', () {
+      expect(
+        OpenBiliClawHttp.buildVideoUrl(bvid: 'BV18m421V7nL', epId: 12345),
+        'https://www.bilibili.com/video/BV18m421V7nL',
+      );
+      expect(
+        OpenBiliClawHttp.buildVideoUrl(bvid: '', epId: 12345),
+        'https://www.bilibili.com/bangumi/play/ep12345',
+      );
+      expect(OpenBiliClawHttp.buildVideoUrl(), '');
+    });
+
+    test('sanitizeCommentText strips control chars and truncates at 200', () {
+      final raw = '  前排\u0000\u200B测试\n换行  ';
+      expect(OpenBiliClawHttp.sanitizeCommentText(raw), '前排  测试 换行');
+
+      final longText = '字' * 250;
+      expect(OpenBiliClawHttp.sanitizeCommentText(longText).length, 200);
+    });
+
+    test('buildBehaviorEvent produces BehaviorEventIn-compatible payload', () {
+      final event = OpenBiliClawHttp.buildBehaviorEvent(
+        type: 'coin',
+        bvid: 'BV18m421V7nL',
+        title: '测试视频',
+        author: '测试UP主',
+        timestampMs: 1765800000000,
+        extraMetadata: const <String, dynamic>{'coin_count': 2},
+      );
+
+      expect(event, isNotNull);
+      expect(event!['type'], 'coin');
+      expect(event['url'], 'https://www.bilibili.com/video/BV18m421V7nL');
+      expect(event['title'], '测试视频');
+      expect(event['timestamp'], 1765800000000);
+      expect(event['source_platform'], 'bilibili');
+      expect(event['context'], isA<Map<String, dynamic>>());
+      expect((event['event_id'] as String).startsWith('piliplus-coin-'), isTrue);
+      final meta = event['metadata'] as Map<String, dynamic>;
+      expect(meta['bvid'], 'BV18m421V7nL');
+      expect(meta['author'], '测试UP主');
+      expect(meta['up_name'], '测试UP主');
+      expect(meta['source'], 'piliplus');
+      expect(meta['coin_count'], 2);
+    });
+
+    test('buildBehaviorEvent sanitizes comment_text for danmaku/comment', () {
+      final event = OpenBiliClawHttp.buildBehaviorEvent(
+        type: 'comment',
+        bvid: 'BV18m421V7nL',
+        title: '测试视频',
+        timestampMs: 1765800000000,
+        extraMetadata: const <String, dynamic>{
+          'comment_kind': 'danmaku',
+          'comment_text': '太强了\u200B\n',
+        },
+      );
+
+      expect(event, isNotNull);
+      final meta = event!['metadata'] as Map<String, dynamic>;
+      expect(meta['comment_kind'], 'danmaku');
+      expect(meta['comment_text'], '太强了');
+    });
+
+    test('buildRetractionEvent sets retraction metadata and 0.2 strength', () {
+      final event = OpenBiliClawHttp.buildRetractionEvent(
+        retractedAction: 'like',
+        bvid: 'BV18m421V7nL',
+        title: '测试视频',
+        author: '测试UP主',
+        timestampMs: 1765800001000,
+      );
+
+      expect(event, isNotNull);
+      expect(event!['type'], 'feedback');
+      expect(event['url'], 'https://www.bilibili.com/video/BV18m421V7nL');
+      final meta = event['metadata'] as Map<String, dynamic>;
+      expect(meta['feedback_type'], 'retraction');
+      expect(meta['retracted_action'], 'like');
+      expect(meta['signal_strength'], 0.2);
+    });
+  });
 }

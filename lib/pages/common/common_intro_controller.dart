@@ -2,6 +2,7 @@ import 'dart:async' show FutureOr, Timer;
 
 import 'package:PiliPlus/http/fav.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/openbiliclaw.dart';
 import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/common/video/source_type.dart';
@@ -55,6 +56,92 @@ abstract class CommonIntroController extends GetxController
   @override
   void updateFavCount(int count) {
     getStat()?.favorite += count;
+  }
+
+  /// 是否应向 OpenBiliClaw 上报当前视频的互动事件（本地离线视频应覆写为 false）。
+  bool get shouldReportOpenBiliClaw => true;
+
+  String get openBiliClawTitle => videoDetail.value.title ?? '';
+
+  String get openBiliClawAuthor => videoDetail.value.owner?.name ?? '';
+
+  String get openBiliClawUrl => OpenBiliClawHttp.buildVideoUrl(bvid: bvid);
+
+  int? get openBiliClawEpId => null;
+
+  void reportOpenBiliClawEvents(List<Map<String, dynamic>?> events) {
+    if (!shouldReportOpenBiliClaw) {
+      return;
+    }
+    OpenBiliClawHttp.reportEventsAsync(events);
+  }
+
+  Map<String, dynamic>? buildOpenBiliClawEvent(
+    String type, {
+    Map<String, dynamic>? extraMetadata,
+  }) {
+    if (!shouldReportOpenBiliClaw) {
+      return null;
+    }
+    return OpenBiliClawHttp.buildBehaviorEvent(
+      type: type,
+      bvid: bvid,
+      epId: openBiliClawEpId,
+      url: openBiliClawUrl,
+      title: openBiliClawTitle,
+      author: openBiliClawAuthor,
+      extraMetadata: extraMetadata,
+    );
+  }
+
+  Map<String, dynamic>? buildOpenBiliClawRetraction(String retractedAction) {
+    if (!shouldReportOpenBiliClaw) {
+      return null;
+    }
+    return OpenBiliClawHttp.buildRetractionEvent(
+      retractedAction: retractedAction,
+      bvid: bvid,
+      epId: openBiliClawEpId,
+      url: openBiliClawUrl,
+      title: openBiliClawTitle,
+      author: openBiliClawAuthor,
+    );
+  }
+
+  void reportOpenBiliClawAction(
+    String type, {
+    Map<String, dynamic>? extraMetadata,
+  }) {
+    reportOpenBiliClawEvents([
+      buildOpenBiliClawEvent(type, extraMetadata: extraMetadata),
+    ]);
+  }
+
+  void reportOpenBiliClawRetraction(String retractedAction) {
+    reportOpenBiliClawEvents([buildOpenBiliClawRetraction(retractedAction)]);
+  }
+
+  void reportOpenBiliClawComment(String text, {required String kind}) {
+    final cleaned = OpenBiliClawHttp.sanitizeCommentText(text);
+    if (cleaned.isEmpty) {
+      return;
+    }
+    reportOpenBiliClawAction(
+      'comment',
+      extraMetadata: <String, dynamic>{
+        'comment_kind': kind,
+        'comment_text': cleaned,
+      },
+    );
+  }
+
+  @override
+  void onFavStateChanged(bool isFav) {
+    if (isFav) {
+      reportOpenBiliClawAction('favorite');
+    } else {
+      reportOpenBiliClawRetraction('favorite');
+    }
   }
 
   final Rx<VideoDetailData> videoDetail = VideoDetailData().obs;
@@ -129,6 +216,7 @@ abstract class CommonIntroController extends GetxController
     if (stat == null) {
       return;
     }
+    final wasLiked = hasLike.value;
     final res = await VideoHttp.coinVideo(
       bvid: bvid,
       multiply: coin,
@@ -139,10 +227,18 @@ abstract class CommonIntroController extends GetxController
       coinNum.value += coin;
       GlobalData().afterCoin(coin);
       stat.coin += coin;
-      if (coinWithLike && !hasLike.value) {
+      final likedNow = coinWithLike && !wasLiked;
+      if (likedNow) {
         stat.like++;
         hasLike.value = true;
       }
+      reportOpenBiliClawEvents([
+        buildOpenBiliClawEvent(
+          'coin',
+          extraMetadata: <String, dynamic>{'coin_count': coin},
+        ),
+        if (likedNow) buildOpenBiliClawEvent('like'),
+      ]);
     } else {
       res.toast();
     }
@@ -226,6 +322,8 @@ mixin FavMixin on TripleMixin {
 
   void updateFavCount(int count);
 
+  void onFavStateChanged(bool isFav) {}
+
   Future<void> actionFavVideo({bool isQuick = false}) async {
     final (rid, type) = getFavRidType;
     // 收藏至默认文件夹
@@ -244,6 +342,7 @@ mixin FavMixin on TripleMixin {
           if (result.isSuccess) {
             updateFavCount(hasFav ? -1 : 1);
             this.hasFav.toggle();
+            onFavStateChanged(!hasFav);
             SmartDialog.showToast('${hasFav ? '取消' : ''}收藏成功');
           } else {
             result.toast();
@@ -287,6 +386,7 @@ mixin FavMixin on TripleMixin {
       if (hasFav.value != newVal) {
         updateFavCount(newVal ? 1 : -1);
         hasFav.value = newVal;
+        onFavStateChanged(newVal);
       }
       SmartDialog.showToast('${newVal ? '' : '取消'}收藏成功');
     } else {

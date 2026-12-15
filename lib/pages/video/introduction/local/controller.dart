@@ -41,6 +41,9 @@ class LocalIntroController extends CommonIntroController {
   bool get isShowOnlineTotal => false;
 
   @override
+  bool get shouldReportOpenBiliClaw => false;
+
+  @override
   void onChangeEpisode(BaseEpisodeItem episode) => throw UnimplementedError();
 
   @override
